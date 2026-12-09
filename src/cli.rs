@@ -92,7 +92,7 @@ impl Command {
             Self::Install(args) => {
                 !args.dry_run && (!args.installer.script || args.installer.approve_script)
             }
-            Self::SelfManagement { action } => !action.dry_run(),
+            Self::SelfManagement { action } => action.writes(),
             Self::Upgrade(Upgrade {
                 dry_run,
                 sha256,
@@ -116,22 +116,32 @@ pub enum SelfAction {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Replace the managed cpm binary with a pinned local file or HTTPS binary.
+    /// Check the managed cpm binary against the latest official release.
+    Check,
+    /// Update the managed cpm binary from GitHub Releases or an explicit pin.
     Update {
-        source: PathBuf,
-        #[arg(long)]
-        sha256: String,
-        #[arg(long)]
+        #[arg(requires = "sha256")]
+        source: Option<PathBuf>,
+        #[arg(long, requires = "source")]
+        sha256: Option<String>,
+        #[arg(long, requires = "source")]
         version: Option<String>,
+        /// Preview the replacement without downloading the executable.
         #[arg(long)]
         dry_run: bool,
     },
 }
 
 impl SelfAction {
-    fn dry_run(&self) -> bool {
+    fn writes(&self) -> bool {
         match self {
-            Self::Install { dry_run } | Self::Update { dry_run, .. } => *dry_run,
+            Self::Install { dry_run }
+            | Self::Update {
+                source: Some(_),
+                dry_run,
+                ..
+            } => !dry_run,
+            Self::Check | Self::Update { source: None, .. } => false,
         }
     }
 }

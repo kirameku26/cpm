@@ -28,6 +28,7 @@ const SYSTEM_READS: &[&str] = &[
     "/usr/share",
     "/etc/ld.so.cache",
     "/etc/os-release",
+    "/etc/alpine-release",
     "/etc/nsswitch.conf",
     "/etc/hosts",
     "/etc/resolv.conf",

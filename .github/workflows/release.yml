@@ -1,0 +1,81 @@
+name: Release cpm
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            asset: cpm-aarch64-macos
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: cpm-x86_64-macos
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset: cpm-aarch64-linux
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            asset: cpm-x86_64-linux
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUST_TARGET: ${{ matrix.target }}
+      ASSET: ${{ matrix.asset }}
+    steps:
+      - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        with:
+          persist-credentials: false
+      - name: Install the Linux musl linker
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+      - name: Build and check the release binary
+        shell: bash
+        run: |
+          rustup target add --toolchain stable "$RUST_TARGET"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            CC=musl-gcc cargo +stable --config "target.$RUST_TARGET.linker='musl-gcc'" \
+              build --release --locked --target "$RUST_TARGET"
+          else
+            cargo +stable build --release --locked --target "$RUST_TARGET"
+          fi
+          binary="target/$RUST_TARGET/release/cpm"
+          version=$("$binary" --version)
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$version" == "cpm ${GITHUB_REF_NAME#v}" ]]
+          fi
+          cp "$binary" "$ASSET"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ matrix.asset }}
+          path: ${{ matrix.asset }}
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes \
+            dist/cpm-aarch64-macos dist/cpm-x86_64-macos \
+            dist/cpm-aarch64-linux dist/cpm-x86_64-linux

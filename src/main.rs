@@ -58,11 +58,10 @@ fn run(cli: Cli) -> Result<()> {
         if !args.installer.script && args.name.is_none() && args.sha256.is_none() {
             let source = installer::url_source(&env, &args.source)?;
             if args.dry_run {
-                return output.installer_url_preview(&source);
+                let plan = installer::UrlPlan::new(&env, source, args.version.as_deref())?;
+                return output.installer_url_preview(&plan);
             }
-            if let Some(plan) =
-                installer::install_url(&env, source, args.version.clone(), cli.json)?
-            {
+            for plan in installer::install_url(&env, source, args.version.clone(), cli.json)? {
                 output.installer(&plan)?;
             }
             return Ok(());
@@ -85,6 +84,21 @@ fn run(cli: Cli) -> Result<()> {
             return output.outdated(&updates::outdated(&env, selection)?);
         }
         Command::Downgrade(args) => return output.action(&updates::downgrade(&env, args)?),
+        Command::SelfManagement {
+            action: SelfAction::Check,
+        } => {
+            return output.outdated(&[updates::self_check(&env)?]);
+        }
+        Command::SelfManagement {
+            action:
+                SelfAction::Update {
+                    source: None,
+                    dry_run,
+                    ..
+                },
+        } => {
+            return output.upgrades(&[updates::self_update(&env, *dry_run)?]);
+        }
         Command::Upgrade(args) if args.checks_for_updates() => {
             return output.upgrades(&updates::upgrade(&env, args)?);
         }
@@ -158,8 +172,8 @@ fn run(cli: Cli) -> Result<()> {
         Command::SelfManagement {
             action:
                 SelfAction::Update {
-                    source,
-                    sha256,
+                    source: Some(source),
+                    sha256: Some(sha256),
                     version,
                     dry_run,
                 },
@@ -179,6 +193,9 @@ fn run(cli: Cli) -> Result<()> {
                     installer: cli::ScriptOptions::default(),
                 },
             )?)
+        }
+        Command::SelfManagement { .. } => {
+            unreachable!("Clap requires a matching source and checksum for pinned self updates")
         }
         Command::Upgrade(args) => output.upgrades(&operations::upgrade(&env, &mut store, args)?),
         Command::Uninstall {
@@ -452,32 +469,11 @@ impl<W: Write> Output<W> {
         Ok(())
     }
 
-    fn installer_url_preview(&mut self, source: &artifact::Source) -> Result<()> {
+    fn installer_url_preview(&mut self, plan: &installer::UrlPlan) -> Result<()> {
         if self.json {
-            return show_json(
-                &mut self.stream,
-                &serde_json::json!({
-                    "operation": "install_script",
-                    "status": "planned",
-                    "source": source,
-                    "requires_confirmation": true,
-                    "allow_network": true
-                }),
-            );
+            return show_json(&mut self.stream, plan);
         }
-        writeln!(
-            self.stream,
-            "Planned interactive installer from {}",
-            safe_display(&source.label())
-        )?;
-        writeln!(
-            self.stream,
-            "  After you review and approve the script, cpm will run it in a temporary home with outbound network enabled."
-        )?;
-        writeln!(
-            self.stream,
-            "  cpm will import one native executable from the installer bin directories."
-        )?;
+        plan.write(&mut self.stream)?;
         Ok(())
     }
 

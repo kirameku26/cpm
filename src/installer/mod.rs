@@ -22,9 +22,12 @@ use crate::operations::{install_path, publish_install};
 use crate::registry::Store;
 
 mod guided;
+mod native;
+mod profiles;
 mod sandbox;
 mod upgrade;
-pub use guided::{install_url, url_source};
+pub use guided::{UrlPlan, install_url, url_source};
+pub use profiles::SandboxProfile;
 pub use upgrade::{UpgradeResult, find_upgrade, upgrade};
 
 const MAX_SCRIPT_BYTES: u64 = 1024 * 1024;
@@ -66,6 +69,8 @@ pub struct Plan {
     shell: Option<InstallerShell>,
     args: Vec<String>,
     allow_network: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<SandboxProfile>,
 }
 
 impl Plan {
@@ -92,6 +97,9 @@ impl Plan {
         )?;
         if let Some(version) = &self.version {
             writeln!(output, "  Version {}", safe_display(version))?;
+        }
+        if let Some(profile) = self.profile {
+            writeln!(output, "  Installer profile {}", profile.name())?;
         }
         if !self.args.is_empty() {
             writeln!(
@@ -144,9 +152,17 @@ pub fn inspect(env: &Environment, args: &Install) -> Result<Inspection> {
 }
 
 pub(crate) fn read_script(source: Source, expected: Option<&str>) -> Result<Inspection> {
+    read_script_with_redirects(source, expected, true)
+}
+
+fn read_script_with_redirects(
+    source: Source,
+    expected: Option<&str>,
+    follow_redirects: bool,
+) -> Result<Inspection> {
     let mut bytes = Vec::new();
     source
-        .open()?
+        .open_with_redirects(follow_redirects)?
         .take(MAX_SCRIPT_BYTES + 1)
         .read_to_end(&mut bytes)?;
     ensure!(
@@ -212,6 +228,7 @@ pub fn install(
         shell: Some(args.installer.shell.unwrap_or(InstallerShell::Sh)),
         args: args.installer.script_arg,
         allow_network: args.installer.allow_network,
+        profile: None,
     };
     if args.dry_run {
         return Ok(plan);
@@ -257,7 +274,13 @@ impl Workspace {
             Some(shell) => (shell, Vec::new()),
             None => guided::interpreter(contents)?,
         };
-        self.run(shell, &shell_args, &plan.args, plan.allow_network)
+        self.run(
+            shell,
+            &shell_args,
+            &plan.args,
+            plan.allow_network,
+            plan.profile,
+        )
     }
 
     fn run(
@@ -266,6 +289,7 @@ impl Workspace {
         shell_args: &[&str],
         args: &[String],
         network: bool,
+        profile: Option<SandboxProfile>,
     ) -> Result<()> {
         let mut launch = sandbox::launch(&self.work, &self.script, network)?;
         launch
@@ -282,6 +306,9 @@ impl Workspace {
             .env("CI", "1")
             .env("LC_ALL", "C")
             .current_dir(&self.work);
+        if let Some(profile) = profile {
+            profile.configure(&mut launch.command, &launch.home);
+        }
         let (status, log) = run_bounded(launch.command)?;
         if !status.success() {
             let log = log.trim();
@@ -294,8 +321,17 @@ impl Workspace {
     }
 }
 
-fn import_output(store: &mut Store, work: &Path, mut plan: Plan) -> Result<Plan> {
+fn import_output(store: &mut Store, work: &Path, plan: Plan) -> Result<Plan> {
     let (artifact, staged) = stage_output(store, work, &plan)?;
+    publish_output(store, plan, artifact, staged)
+}
+
+fn publish_output(
+    store: &mut Store,
+    mut plan: Plan,
+    artifact: Artifact,
+    staged: (NamedTempFile, Fingerprint),
+) -> Result<Plan> {
     plan.installed_sha256 = Some(artifact.sha256.clone());
     publish_install(
         store,
@@ -337,6 +373,7 @@ fn stage_output(
         shell: plan.shell,
         args: plan.args.clone(),
         allow_network: plan.allow_network,
+        profile: plan.profile,
     });
     Ok((artifact, staged))
 }

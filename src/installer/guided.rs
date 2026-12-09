@@ -3,13 +3,18 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
 
-use super::{Inspection, Plan, Workspace, import_output, read_script, require_sandbox};
+use super::native::NativeInstall;
+use super::profiles::{self, Profile, SandboxProfile};
+use super::{
+    Inspection, Plan, Workspace, publish_output, read_script, require_sandbox, stage_output,
+};
 use crate::artifact::{Source, check_native};
 use crate::cli::InstallerShell;
 use crate::environment::Environment;
-use crate::fsutil::{children, open_regular};
-use crate::operations::install_path;
+use crate::fsutil::{children, open_regular, path_serde, safe_display};
+use crate::operations::{install_path, verify_owned};
 use crate::registry::{Access, Store, valid_managed_name};
 use crate::scan::executable;
 
@@ -29,74 +34,280 @@ pub fn install_url(
     source: Source,
     version: Option<String>,
     json: bool,
-) -> Result<Option<Plan>> {
+) -> Result<Vec<Plan>> {
+    let profile = profiles::lookup(&source);
+    let interactive = !json && io::stdin().is_terminal() && io::stderr().is_terminal();
+    if let Some(Profile::Native(native)) = profile {
+        ensure!(
+            interactive,
+            "Native installation requires an interactive terminal"
+        );
+        ensure!(
+            version.is_none(),
+            "--version records a cpm-managed version and is unavailable for native installers; choose a versioned installer URL if the publisher supplies one"
+        );
+        native.plan(env)?.run(env, source)?;
+        return Ok(Vec::new());
+    }
     ensure!(
-        !json && io::stdin().is_terminal() && io::stderr().is_terminal(),
+        interactive,
         "URL-only installation requires an interactive terminal. For automation, use --script, --name, --sha256 and --approve-script after reviewing the script"
     );
+    let profile = match profile {
+        Some(Profile::Sandbox(profile)) => Some(profile),
+        _ => None,
+    };
     require_sandbox()?;
+    if let Some(profile) = profile {
+        let store = Store::open(&env.data_dir()?, Access::Read)?;
+        let mut missing = false;
+        for output in profile.outputs() {
+            missing |=
+                pending_path(env, &store, &source, Some(profile), Path::new(output))?.is_some();
+        }
+        ensure!(
+            missing,
+            "These commands are already installed; use cpm upgrade"
+        );
+    }
     let inspection = read_script(source, None)?;
     run(
         env,
         inspection,
         version,
+        profile,
         &mut io::stdin().lock(),
         &mut io::stderr().lock(),
     )
+}
+
+#[derive(Serialize)]
+pub struct UrlPlan {
+    operation: &'static str,
+    status: &'static str,
+    source: Source,
+    requires_confirmation: bool,
+    allow_network: bool,
+    sandboxed: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(with = "path_serde::optional")]
+    destination: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effects: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outputs: Option<&'static [&'static str]>,
+}
+
+impl UrlPlan {
+    pub fn new(env: &Environment, source: Source, version: Option<&str>) -> Result<Self> {
+        let mut plan = Self {
+            operation: "install_script",
+            status: "planned",
+            source,
+            requires_confirmation: true,
+            allow_network: true,
+            sandboxed: true,
+            profile: None,
+            destination: None,
+            effects: None,
+            outputs: None,
+        };
+        match profiles::lookup(&plan.source) {
+            Some(Profile::Native(profile)) => {
+                ensure!(
+                    version.is_none(),
+                    "--version is unavailable for native installers"
+                );
+                let native: NativeInstall = profile.plan(env)?;
+                plan.operation = "install_native";
+                plan.sandboxed = false;
+                plan.profile = Some(profile.name());
+                plan.destination = Some(native.destination().to_owned());
+                plan.effects = Some(native.effects());
+            }
+            Some(Profile::Sandbox(profile)) => {
+                plan.profile = Some(profile.name());
+                plan.outputs = Some(profile.outputs());
+            }
+            None => {}
+        }
+        Ok(plan)
+    }
+
+    pub fn write(&self, terminal: &mut impl Write) -> io::Result<()> {
+        writeln!(
+            terminal,
+            "Planned interactive installer from {}",
+            safe_display(&self.source.label())
+        )?;
+        if let Some(destination) = &self.destination {
+            writeln!(
+                terminal,
+                "  After review and explicit approval, the installer runs outside the sandbox."
+            )?;
+            writeln!(terminal, "  Destination {destination:?}")?;
+            if let Some(effects) = self.effects {
+                writeln!(terminal, "  {effects}")?;
+            }
+        } else {
+            writeln!(
+                terminal,
+                "  After review and approval, the installer runs in a temporary home with outbound network enabled."
+            )?;
+            write_imports(terminal, self.outputs)?;
+        }
+        Ok(())
+    }
+}
+
+fn write_imports(terminal: &mut impl Write, outputs: Option<&[&str]>) -> io::Result<()> {
+    if let Some(outputs) = outputs {
+        writeln!(
+            terminal,
+            "  cpm will import {outputs:?} from the temporary home and record each SHA-256."
+        )
+    } else {
+        writeln!(
+            terminal,
+            "  cpm will import one native executable and record its SHA-256."
+        )
+    }
 }
 
 fn run(
     env: &Environment,
     inspection: Inspection,
     version: Option<String>,
+    profile: Option<SandboxProfile>,
     input: &mut impl BufRead,
     terminal: &mut impl Write,
-) -> Result<Option<Plan>> {
+) -> Result<Vec<Plan>> {
     let (shell, shell_args) = interpreter(&inspection.contents)?;
+    let script_args: Vec<_> = profile
+        .map_or(&[][..], SandboxProfile::args)
+        .iter()
+        .map(|arg| (*arg).to_owned())
+        .collect();
     inspection.write(terminal)?;
     writeln!(terminal, "Shell {} {:?}", shell.path(), shell_args)?;
+    if !script_args.is_empty() {
+        writeln!(terminal, "Script arguments {script_args:?}")?;
+    }
     writeln!(
         terminal,
         "The installer will run in a temporary home with outbound network enabled."
     )?;
-    writeln!(
-        terminal,
-        "cpm will import one native executable and record its SHA-256."
-    )?;
+    write_imports(terminal, profile.map(SandboxProfile::outputs))?;
     if prompt(input, terminal, "Run this script? Type yes to approve: ")?.trim() != "yes" {
         writeln!(terminal, "Installation cancelled.")?;
-        return Ok(None);
+        return Ok(Vec::new());
     }
 
     let workspace = Workspace::new(&std::env::temp_dir(), &inspection.contents)?;
-    workspace.run(shell, &shell_args, &[], true)?;
-    let Some(output) = choose_output(&workspace.work, input, terminal)? else {
-        writeln!(terminal, "Installation cancelled.")?;
-        return Ok(None);
+    workspace.run(shell, &shell_args, &script_args, true, profile)?;
+    let outputs = match profile {
+        Some(profile) => profile.outputs().iter().map(PathBuf::from).collect(),
+        None => match choose_output(&workspace.work, input, terminal)? {
+            Some(output) => vec![output],
+            None => {
+                writeln!(terminal, "Installation cancelled.")?;
+                return Ok(Vec::new());
+            }
+        },
     };
 
-    let name = output
+    install_outputs(
+        env,
+        &workspace.work,
+        inspection,
+        version,
+        profile,
+        script_args,
+        outputs,
+    )
+}
+
+fn install_outputs(
+    env: &Environment,
+    work: &Path,
+    inspection: Inspection,
+    version: Option<String>,
+    profile: Option<SandboxProfile>,
+    script_args: Vec<String>,
+    outputs: Vec<PathBuf>,
+) -> Result<Vec<Plan>> {
+    let mut store = Store::open(&env.data_dir()?, Access::Write)?;
+    let mut staged = Vec::new();
+    for output in outputs {
+        let name = output_name(&output)?;
+        let Some(path) = pending_path(env, &store, &inspection.source, profile, &output)? else {
+            continue;
+        };
+        let plan = Plan {
+            operation: "install_script",
+            status: "planned",
+            name: name.to_owned(),
+            path,
+            version: version.clone(),
+            source: inspection.source.clone(),
+            script_sha256: Some(inspection.sha256.clone()),
+            expected_output_sha256: None,
+            installed_sha256: None,
+            output: Some(output),
+            shell: None,
+            args: script_args.clone(),
+            allow_network: true,
+            profile,
+        };
+        let (artifact, file) = stage_output(&store, work, &plan)?;
+        staged.push((plan, artifact, file));
+    }
+    ensure!(
+        !staged.is_empty(),
+        "These commands are already installed; use cpm upgrade"
+    );
+    staged
+        .into_iter()
+        .map(|(plan, artifact, file)| publish_output(&mut store, plan, artifact, file))
+        .collect()
+}
+
+fn pending_path(
+    env: &Environment,
+    store: &Store,
+    source: &Source,
+    profile: Option<SandboxProfile>,
+    output: &Path,
+) -> Result<Option<PathBuf>> {
+    let name = output_name(output)?;
+    if let Some(profile) = profile {
+        let path = store.bin(false)?.join(name);
+        if let Some(record) = store
+            .registry
+            .records
+            .iter()
+            .find(|record| record.path == path)
+            && record.managed().is_some_and(|(artifact, _)| {
+                artifact.source == *source
+                    && artifact.installer.as_ref().is_some_and(|recipe| {
+                        recipe.profile == Some(profile) && recipe.output == output
+                    })
+            })
+        {
+            verify_owned(env, store, record)?;
+            return Ok(None);
+        }
+    }
+    install_path(store, name).map(Some)
+}
+
+fn output_name(output: &Path) -> Result<&str> {
+    output
         .file_name()
         .and_then(|name| name.to_str())
-        .context("Invalid installer output name")?;
-    let mut store = Store::open(&env.data_dir()?, Access::Write)?;
-    let path = install_path(&store, name)?;
-    let plan = Plan {
-        operation: "install_script",
-        status: "planned",
-        name: name.to_owned(),
-        path,
-        version,
-        source: inspection.source,
-        script_sha256: Some(inspection.sha256),
-        expected_output_sha256: None,
-        installed_sha256: None,
-        output: Some(output),
-        shell: None,
-        args: Vec::new(),
-        allow_network: true,
-    };
-    import_output(&mut store, &workspace.work, plan).map(Some)
+        .context("Invalid installer output name")
 }
 
 pub(super) fn interpreter(script: &str) -> Result<(InstallerShell, Vec<&str>)> {
@@ -228,6 +439,52 @@ pub(super) fn discover_outputs(work: &Path, expected_name: Option<&str>) -> Vec<
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn validates_both_uv_outputs_before_install_and_can_resume() -> Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let home = temporary.path().canonicalize()?;
+        let env = Environment::test_home(&home);
+        let work = home.join("work");
+        fs::create_dir_all(work.join("bin"))?;
+        fs::copy(std::env::current_exe()?, work.join("bin/uv"))?;
+        let source = Source::Https {
+            url: "https://astral.sh/uv/install.sh".into(),
+        };
+        let install = |outputs: &[&str]| {
+            install_outputs(
+                &env,
+                &work,
+                Inspection {
+                    source: source.clone(),
+                    sha256: "a".repeat(64),
+                    contents: String::new(),
+                },
+                None,
+                Some(SandboxProfile::Uv),
+                Vec::new(),
+                outputs.iter().map(PathBuf::from).collect(),
+            )
+        };
+        let outputs = SandboxProfile::Uv.outputs();
+        assert!(install(outputs).is_err());
+        assert!(!env.data_dir()?.join("bin/uv").exists());
+
+        install(&["bin/uv"])?;
+        fs::copy(work.join("bin/uv"), work.join("bin/uvx"))?;
+        let completed = install(outputs)?;
+        assert_eq!(completed.len(), 1);
+        assert_eq!(completed[0].name, "uvx");
+        let store = Store::open(&env.data_dir()?, Access::Read)?;
+        for record in &store.registry.records {
+            let (artifact, _) = record.managed().context("Expected a managed artifact")?;
+            assert_eq!(
+                artifact.installer.as_ref().unwrap().profile,
+                Some(SandboxProfile::Uv)
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn detects_supported_script_interpreters() -> Result<()> {

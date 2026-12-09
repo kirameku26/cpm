@@ -137,11 +137,16 @@ For a cpm-owned manager launcher, preview the affected tools with `cpm uninstall
 ```sh
 cpm self install --dry-run
 cpm self install
+cpm self check
+cpm self update --dry-run
+cpm self update
 cpm self update ./cpm-new --sha256 "$CPM_SHA256" --dry-run
 cpm self update ./cpm-new --sha256 "$CPM_SHA256"
 ```
 
-`self install` copies the running binary into cpm's private bin directory (by default `~/.local/share/cpm/bin/cpm`). Use that path to invoke the managed copy if an earlier PATH entry also provides `cpm`. `self update` accepts an explicit local file or direct HTTPS binary with a SHA-256 pin and updates only the private copy. Use `cpm uninstall cpm --dry-run` to review which registered executables would remain after removing the managed launcher. The registry remains available to any other cpm installation using the same data directory.
+`self install` copies the running binary into cpm's private bin directory (by default `~/.local/share/cpm/bin/cpm`). Use that path to invoke the managed copy if an earlier PATH entry also provides `cpm`. `self check` checks the latest official stable release. With no source argument, `self update` selects the macOS or Linux binary for the current architecture, verifies GitHub's SHA-256, and updates the managed copy and its version. This requires a published release newer than the registered version. [Official cpm releases](https://github.com/kirameku26/cpm/releases)
+
+The explicit source form accepts a local file or direct HTTPS binary with a SHA-256 pin. Use `--version` with that form to leave a version for later comparisons. Use `cpm uninstall cpm --dry-run` to review which registered executables would remain after removing the managed launcher.
 
 ### Install using a website's shell script
 
@@ -151,9 +156,22 @@ On macOS and Linux (x86-64 or arm64), you can start an interactive install with 
 cpm install https://example.com/install.sh
 ```
 
-Linux requires the system Bubblewrap package (`bwrap` 0.8 or later) and working unprivileged user namespaces. On Debian or Ubuntu, install Bubblewrap with `sudo apt install bubblewrap`. The installer stops if its sandbox cannot start. [Bubblewrap documentation](https://github.com/containers/bubblewrap#readme)
+Sandboxed installers on Linux require the system Bubblewrap package (`bwrap` 0.8 or later) and working unprivileged user namespaces. On Debian or Ubuntu, install Bubblewrap with `sudo apt install bubblewrap`. The installer stops if its sandbox cannot start. [Bubblewrap documentation](https://github.com/containers/bubblewrap#readme)
 
 cpm displays the script and its SHA-256 before asking for approval. Type `yes` to run that copy in a temporary home with outbound network enabled. The script needs a supported sh or Bash shebang. cpm looks for a native executable in standard bin locations such as `bin`, `.local/bin`, `.bun/bin`, and `.deno/bin` in the temporary home. If the script produces multiple executable files, choose the one to import. Use `--dry-run` with the URL to preview this workflow without fetching the script.
+
+#### Official installer URLs
+
+| Tool | Command | Installation |
+| --- | --- | --- |
+| uv | `cpm install https://astral.sh/uv/install.sh` | Imports `uv` and `uvx` into cpm's bin directory. The official versioned URL is also supported. |
+| Bun | `cpm install https://bun.sh/install` | Imports `bun` into cpm's bin directory. |
+| Starship | `cpm install https://starship.rs/install.sh` | Imports `starship` into cpm's bin directory. See [Starship's setup guide](https://starship.rs/guide/) to enable the prompt in your shell. |
+| Homebrew | `cpm install https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh` | Uses the default prefix on Apple Silicon macOS and x86-64 or arm64 Linux. The installer can request sudo and macOS developer tools. [Homebrew installation requirements](https://docs.brew.sh/Installation) |
+| Rustup | `cpm install https://sh.rustup.rs` | Installs the default Rust toolchain under `~/.rustup` and shims under `~/.cargo/bin`. Add `~/.cargo/bin` to PATH. |
+| NVM | `cpm install https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh` | Installs NVM under `~/.nvm`. Any official numeric version tag works. Load `nvm.sh` in your shell, then use `nvm install` to choose a Node.js version. |
+
+uv, Bun, and Starship use the sandbox. Use the named `cpm upgrade` command for each imported executable, including `uvx`. Homebrew, Rustup, and NVM use their official installers outside the sandbox and require a terminal. Read the displayed script and destinations, then type `install on host` to approve. cpm checks the standard and configured locations and PATH for existing installations first. Rustup and NVM are started with shell profile edits disabled. Use each publisher's tools for updates and removal of these native installations.
 
 For automation, a custom output path, or independent checksum verification, use the explicit options below. Review the code and the URLs it uses, then pin that exact script digest. `--inspect` also accepts a local file.
 
@@ -169,7 +187,7 @@ Replace the URL, command name and digest with the reviewed installer details. Se
 
 `--inspect` fetches the script for review. `--dry-run` shows the plan without fetching it. During execution the script receives a temporary home, a minimal environment and system commands. Files outside the sandbox are protected from writes. Add `--allow-network` when the reviewed script needs outbound TCP or UDP connections. If the publisher provides a checksum for the executable, pass it with `--output-sha256` to verify that file independently of the script. The script pin alone covers only the script bytes.
 
-cpm records both digests and keeps only the specified executable. The workflow is for standalone outputs and works with installers that can use the temporary home or an explicit destination. Installers that need to modify system directories, invoke another package manager, or retain companion files are outside this workflow. macOS uses its system sandbox. Linux uses Bubblewrap with a temporary home and read-only mounts for system tools, libraries, and public DNS and certificate configuration. Script inspection and direct executable installs do not require Bubblewrap.
+cpm records both digests and keeps only the specified executable. This workflow is for standalone outputs and works with installers that can use the temporary home or an explicit destination. macOS uses its system sandbox. Linux uses Bubblewrap with a temporary home and read-only mounts for system tools, libraries, and public DNS and certificate configuration. Script inspection and direct executable installs do not require Bubblewrap.
 
 ### Upgrade a script-installed tool
 

@@ -19,6 +19,8 @@
 1. Provide a read-only inspection command that displays the script and its SHA-256. Require that digest and explicit approval at execution time. Preview the interpreter, expected output, and network setting with `--dry-run`.
 2. Run the pinned script with a private temporary home under the macOS system sandbox or with Bubblewrap on Linux. Give it a minimal environment and require explicit opt-in for outbound network connections. Check that one declared output resolves inside the working directory and passes the native executable check before publishing it.
 3. Record the reviewed script digest, sandbox settings, and output path alongside the executable's fingerprint. A named installer upgrade reuses those settings after script review or explicit approval of a script pin. Validate the output before replacing the existing file in a registry transaction.
+4. Match known official URLs to installer profiles. Import only the declared native outputs for uv, Bun, and Starship. Validate all missing outputs before publishing them, and use existing per-file transactions and ownership checks to resume an interrupted import.
+5. Run Homebrew, Rustup, and NVM at their standard destinations after a separate interactive approval. Restrict host execution to the supported official URLs, refuse redirects and existing installations, and leave maintenance to the publisher.
 
 ## Upstream update checks
 
@@ -32,7 +34,7 @@
 1. Classify launcher ownership using the same evidence as other commands. Store shell function definitions as a separate kind of Tracking record. Detect nvm on disk without evaluating shell code.
 2. Build a directed graph from command paths, manager ecosystems, and ownership evidence. A launcher provides an ecosystem. An ecosystem can own a launcher or another tool. Cycles can represent self-management.
 3. Check the registry, visible ownership, and known installation directories before removing a manager launcher. Require acknowledgement when dependents exist or inventory coverage is incomplete. Remove only the registered executable.
-4. Provide private self-install and pinned self-update commands that reuse the Managed registry and atomic executable publication.
+4. Provide private self-install and self-update commands that reuse the Managed registry and atomic executable publication. Use the official GitHub Releases repository for self-update checks. Build standalone macOS and Linux assets for aarch64 and x86-64 through the release workflow when a version tag matching `Cargo.toml` is pushed.
 
 ## Linux ownership
 

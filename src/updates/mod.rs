@@ -1,4 +1,7 @@
 mod github;
+mod self_update;
+
+pub(crate) use self_update::{self_check, self_update};
 
 use std::collections::HashMap;
 use std::path::PathBuf;

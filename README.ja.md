@@ -143,11 +143,16 @@ cpm が所有するマネージャー本体は、`cpm uninstall <名前> --dry-r
 ```sh
 cpm self install --dry-run
 cpm self install
+cpm self check
+cpm self update --dry-run
+cpm self update
 cpm self update ./cpm-new --sha256 "$CPM_SHA256" --dry-run
 cpm self update ./cpm-new --sha256 "$CPM_SHA256"
 ```
 
-`self install` は実行中の cpm 本体を専用ディレクトリ (既定値は `~/.local/share/cpm/bin/cpm`) にコピーして登録します。PATH の先頭側に別の cpm がある場合は、管理下のコピーをフルパスで指定できます。`self update` は SHA-256 を指定したローカルファイルまたは HTTPS のバイナリで、そのコピーを更新します。管理下の cpm 本体を削除する場合は、`cpm uninstall cpm --dry-run` で配下の CLI を確認できます。同じデータディレクトリを使う別の cpm からも、残ったレジストリを参照できます。
+`self install` は実行中の cpm 本体を専用ディレクトリ (既定値は `~/.local/share/cpm/bin/cpm`) にコピーして登録します。PATH の先頭側に別の cpm がある場合は、管理下のコピーをフルパスで指定できます。`self check` は最新の公式安定版を調べます。引数なしの `self update` は OS と CPU に合う macOS または Linux のバイナリを選び、GitHub の SHA-256 を検証して管理下のコピーと登録バージョンを更新します。登録バージョンより新しい公式安定版が公開されていることが条件です。 [cpm の公式リリース](https://github.com/kirameku26/cpm/releases)
+
+ローカルファイルや HTTPS のバイナリを指定して更新する場合は、SHA-256 を指定します。`--version` も指定すると、次回の公式リリースとの比較に使えます。管理下の cpm 本体を削除する場合は、`cpm uninstall cpm --dry-run` で配下の CLI を確認できます。
 
 ### サイトのインストールスクリプトを使う
 
@@ -157,9 +162,22 @@ macOS と Linux (x86-64、arm64) の端末では、HTTPS のインストーラ�
 cpm install https://example.com/install.sh
 ```
 
-Linux ではシステムの Bubblewrap (`bwrap` 0.8 以降) と、非特権ユーザー名前空間が必要です。Debian や Ubuntu では `sudo apt install bubblewrap` で導入できます。隔離環境を起動できない場合は、スクリプトの実行を中止します。 [Bubblewrap のドキュメント](https://github.com/containers/bubblewrap#readme)
+Linux で隔離して実行するには、システムの Bubblewrap (`bwrap` 0.8 以降) と非特権ユーザー名前空間が必要です。Debian や Ubuntu では `sudo apt install bubblewrap` で導入できます。隔離環境を起動できない場合は、スクリプトの実行を中止します。 [Bubblewrap のドキュメント](https://github.com/containers/bubblewrap#readme)
 
 スクリプトの内容と SHA-256 が表示されます。内容を確認して `yes` と入力すると、確認した内容を一時ホームで実行します。このモードではスクリプトからの外部通信を許可します。対応するシバンは sh または Bash です。実行後は一時ホームの `bin`、`.local/bin`、`.bun/bin`、`.deno/bin` などを調べ、単体の実行ファイルを取り込みます。複数の候補があれば取り込むファイルを選べます。URL に `--dry-run` を付けると、スクリプトを取得せずに操作予定を確認できます。
+
+#### 対応する公式インストーラー
+
+| ツール | コマンド | インストール内容 |
+| --- | --- | --- |
+| uv | `cpm install https://astral.sh/uv/install.sh` | `uv` と `uvx` を cpm の bin ディレクトリに取り込みます。公式のバージョン指定 URL にも対応します。 |
+| Bun | `cpm install https://bun.sh/install` | `bun` を cpm の bin ディレクトリに取り込みます。 |
+| Starship | `cpm install https://starship.rs/install.sh` | `starship` を cpm の bin ディレクトリに取り込みます。プロンプトを有効にする手順は [Starship の設定ガイド](https://starship.rs/guide/) を参照してください。 |
+| Homebrew | `cpm install https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh` | Apple Silicon Mac と x86-64 または arm64 の Linux で標準の場所に導入します。sudo や macOS の開発ツールを求められることがあります。 [Homebrew の動作要件](https://docs.brew.sh/Installation) |
+| Rustup | `cpm install https://sh.rustup.rs` | 既定の Rust ツールチェーンを `~/.rustup` に、コマンドを `~/.cargo/bin` に導入します。`~/.cargo/bin` を PATH に追加して使います。 |
+| NVM | `cpm install https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh` | `~/.nvm` に導入します。公式の数値バージョンタグを指定できます。シェルで `nvm.sh` を読み込み、`nvm install` で Node.js のバージョンを選びます。 |
+
+uv、Bun、Starship のスクリプトは隔離環境で実行します。取り込んだコマンドは `cpm upgrade uv`、`cpm upgrade uvx` のように名前を指定して更新できます。Homebrew、Rustup、NVM は、端末上で公式インストーラーを隔離環境の外で起動します。表示されたスクリプトと変更先を確認し、`install on host` と入力すると実行します。既存の導入がないか標準の場所、設定済みの場所、PATH を事前に調べます。Rustup と NVM はシェル設定を編集しないオプションで実行します。この3つの更新・削除には各ツールの公式手順を使ってください。
 
 自動化する場合や出力先、チェックサムを自分で指定したい場合は、以下の明示的な指定を使います。まず `--inspect` でスクリプトの内容と SHA-256 を確認し、実行時に同じ SHA-256 を指定してください。`--inspect` にはローカルファイルも指定できます。
 
@@ -175,7 +193,7 @@ URL、コマンド名、SHA-256 は確認したインストーラーの値に置
 
 `--inspect` は確認用にスクリプトを取得します。`--dry-run` はダウンロードせずに操作予定を表示します。実行時は一時ホームと最小限の環境変数を使い、隔離領域の外への書き込みを制限します。スクリプトに外部通信が必要な場合は `--allow-network` を指定します。配布元が実行ファイルのチェックサムを公開している場合は `--output-sha256` で別途照合できます。`--sha256` の検証対象はスクリプトです。
 
-cpm はスクリプトと実行ファイル両方の SHA-256 を記録し、指定された実行ファイルだけを取り込みます。一時ホームや明示したディレクトリに単体バイナリを配置できるインストーラーが対象です。システムディレクトリの変更、別のパッケージマネージャーによるインストール、付属ファイルの保持が必要なものは対象外です。macOS はシステムのサンドボックスを使います。Linux は Bubblewrap で一時ホームを分離し、システムツール、ライブラリ、公開の DNS・証明書設定を読み取り専用で渡します。スクリプトの内容確認と単体バイナリの直接インストールに Bubblewrap は不要です。
+cpm はスクリプトと実行ファイル両方の SHA-256 を記録し、指定された実行ファイルだけを取り込みます。一時ホームや明示したディレクトリに単体バイナリを配置できるインストーラーが対象です。macOS はシステムのサンドボックスを使います。Linux は Bubblewrap で一時ホームを分離し、システムツール、ライブラリ、公開の DNS・証明書設定を読み取り専用で渡します。スクリプトの内容確認と単体バイナリの直接インストールに Bubblewrap は不要です。
 
 ### スクリプトで導入した CLI を更新する
 

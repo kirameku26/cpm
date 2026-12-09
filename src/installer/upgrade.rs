@@ -107,6 +107,7 @@ pub fn upgrade(
         },
         allow_network: args.installer.allow_network
             || recipe.map_or(!approved, |recipe| recipe.allow_network),
+        profile: recipe.and_then(|recipe| recipe.profile),
     };
     if args.dry_run {
         return Ok(UpgradeResult::Plan(plan));

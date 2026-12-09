@@ -13,6 +13,7 @@ use tempfile::NamedTempFile;
 use crate::cli::InstallerShell;
 use crate::environment::Environment;
 use crate::fsutil::{open_regular, path_serde};
+use crate::installer::SandboxProfile;
 
 const MAX_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
 const EXECUTABLE_MODE: u32 = 0o755;
@@ -45,6 +46,10 @@ impl Source {
     }
 
     pub(crate) fn open(&self) -> Result<Box<dyn Read>> {
+        self.open_with_redirects(true)
+    }
+
+    pub(crate) fn open_with_redirects(&self, follow_redirects: bool) -> Result<Box<dyn Read>> {
         match self {
             Self::Local { path } => {
                 let file = open_regular(&fs::canonicalize(path)?)
@@ -57,7 +62,12 @@ impl Source {
                     .user_agent(concat!("cpm/", env!("CARGO_PKG_VERSION")))
                     .connect_timeout(Duration::from_secs(15))
                     .timeout(Duration::from_secs(180))
-                    .redirect(Policy::custom(|attempt| {
+                    .redirect(Policy::custom(move |attempt| {
+                        if !follow_redirects {
+                            return attempt.error(
+                                "Native installers must come directly from their official URL",
+                            );
+                        }
                         if attempt.previous().len() >= 8 || !allowed_https(attempt.url()) {
                             attempt.error("Unsafe or excessive HTTPS redirects")
                         } else {
@@ -117,6 +127,8 @@ pub struct InstallerRecipe {
     pub shell: Option<InstallerShell>,
     pub args: Vec<String>,
     pub allow_network: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<SandboxProfile>,
 }
 
 pub fn validate_installer_output(output: &Path) -> Result<()> {

@@ -1091,6 +1091,75 @@ fn installer_inspection_and_preview_do_not_execute_or_write() {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn official_installer_urls_preview_the_expected_workflow_without_writing() {
+    let fixture = Fixture::new();
+    for (url, profile, outputs) in [
+        (
+            "https://astral.sh/uv/install.sh",
+            "uv",
+            json!(["bin/uv", "bin/uvx"]),
+        ),
+        (
+            "https://astral.sh/uv/0.13.13/install.sh",
+            "uv",
+            json!(["bin/uv", "bin/uvx"]),
+        ),
+        ("https://bun.sh/install", "Bun", json!([".bun/bin/bun"])),
+        (
+            "https://starship.rs/install.sh",
+            "Starship",
+            json!(["bin/starship"]),
+        ),
+    ] {
+        let plan = fixture.run(&[], &["install", url, "--dry-run"]);
+        assert_eq!(plan["operation"], "install_script");
+        assert_eq!(plan["sandboxed"], true);
+        assert_eq!(plan["profile"], profile);
+        assert_eq!(plan["outputs"], outputs);
+    }
+    for (url, profile) in [
+        (
+            "https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh",
+            "Homebrew",
+        ),
+        ("https://sh.rustup.rs", "Rustup"),
+        (
+            "https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh",
+            "NVM",
+        ),
+    ] {
+        if profile == "Homebrew" && cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            fixture.error(&[], &["install", url, "--dry-run"], "Apple Silicon");
+            continue;
+        }
+        let plan = fixture.run(&[], &["install", url, "--dry-run"]);
+        assert_eq!(plan["operation"], "install_native");
+        assert_eq!(plan["sandboxed"], false);
+        assert_eq!(plan["profile"], profile);
+        assert!(
+            plan["destination"]
+                .as_str()
+                .is_some_and(|path| path.starts_with('/'))
+        );
+        fixture.error(&[], &["install", url], "interactive terminal");
+    }
+    for url in [
+        "https://sh.rustup.rs.example.com/",
+        "https://sh.rustup.rs/?mirror=elsewhere",
+        "https://raw.githubusercontent.com/elsewhere/nvm/v0.41.0/install.sh",
+        "https://raw.githubusercontent.com/nvm-sh/nvm/master/install.sh",
+    ] {
+        let plan = fixture.run(&[], &["install", url, "--dry-run"]);
+        assert_eq!(plan["sandboxed"], true);
+        assert!(plan["profile"].is_null());
+    }
+    assert!(!fixture.registry().exists());
+    assert!(!fixture.path(".cargo").exists());
+    assert!(!fixture.path(".nvm").exists());
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn installer_sandbox_available() -> bool {
     #[cfg(target_os = "macos")]
     let probe = Command::new("/usr/bin/sandbox-exec")
@@ -1480,6 +1549,13 @@ fn manager_uninstall_reports_off_path_dependents_and_preserves_them() {
 #[test]
 fn private_self_install_and_update_leave_the_bootstrap_binary_and_registry_intact() {
     let fixture = Fixture::new();
+    fixture.error(&[], &["self", "check"], "Run cpm self install first");
+    fixture.error(
+        &[],
+        &["self", "update", "--dry-run"],
+        "Run cpm self install first",
+    );
+    assert!(!fixture.path(".local").exists());
     let helper = native_fixture(4);
     fixture.write("helper-binary", helper);
     fixture.run(
