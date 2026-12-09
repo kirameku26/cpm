@@ -34,7 +34,7 @@
 1. Classify launcher ownership using the same evidence as other commands. Store shell function definitions as a separate kind of Tracking record. Detect nvm on disk without evaluating shell code.
 2. Build a directed graph from command paths, manager ecosystems, and ownership evidence. A launcher provides an ecosystem. An ecosystem can own a launcher or another tool. Cycles can represent self-management.
 3. Check the registry, visible ownership, and known installation directories before removing a manager launcher. Require acknowledgement when dependents exist or inventory coverage is incomplete. Remove only the registered executable.
-4. Provide private self-install and self-update commands that reuse the Managed registry and atomic executable publication. Use the official GitHub Releases repository for self-update checks. Build standalone macOS and Linux assets for aarch64 and x86-64 through the release workflow when a version tag matching `Cargo.toml` is pushed.
+4. Provide private self-install and self-update commands that reuse the Managed registry and atomic executable publication. Use the official GitHub Releases repository for self-update checks. Build standalone macOS and Linux assets for aarch64 and x86-64 on pushes to `main`, manual dispatches, and version tag pushes. Publish the assets on version tag pushes that match `Cargo.toml`.
 
 ## Linux ownership
 

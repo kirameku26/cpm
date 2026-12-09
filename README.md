@@ -254,6 +254,8 @@ See [the implementation plan](docs/PLAN.md) for the architecture and development
 
 ## Development
 
+The release workflow builds macOS and Linux binaries on pushes to `main` and manual runs. To publish a release, push a tag in the form `vX.Y.Z` that matches the version in `Cargo.toml`. For example, use `v0.1.0` for version `0.1.0`.
+
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings

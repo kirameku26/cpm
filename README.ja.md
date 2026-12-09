@@ -260,6 +260,8 @@ Linux では、`cpm scan --all` で Snap、Flatpak、Nix の所有元も確認�
 
 ## 開発とテスト
 
+`main` への push や手動実行で、macOS と Linux 向けのビルドが走ります。リリースを公開するには、`Cargo.toml` のバージョンと一致する `vX.Y.Z` 形式のタグを push します。バージョンが `0.1.0` ならタグは `v0.1.0` です。
+
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings

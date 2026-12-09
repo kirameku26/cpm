@@ -2,6 +2,7 @@ name: Release cpm
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -31,6 +32,9 @@ jobs:
       ASSET: ${{ matrix.asset }}
     steps:
       - uses: actions/checkout@1af3b93b6815bc44a9784bd300feb67ff0d1eeb3 # v6.0.0
+        env:
+          # Match the repository's object format when checkout runs git init.
+          GIT_DEFAULT_HASH: sha256
         with:
           persist-credentials: false
       - name: Install the Linux musl linker
